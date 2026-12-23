@@ -68,8 +68,8 @@ module RelsSession
       end
 
       session_ids.map do |session_id|
-        json = session_key_map.fetch(session_id).lazy.map { |key| key_value_map[key] }.find(&:itself)
-        json ? RelsSession.serializer.load(json) : {}
+        key = session_key_map.fetch(session_id).find { |candidate| key_value_map.key?(candidate) }
+        key ? RelsSession.serializer.load(key_value_map.fetch(key)) : {}
       end
     end
 
