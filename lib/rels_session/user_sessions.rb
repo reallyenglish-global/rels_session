@@ -63,15 +63,7 @@ module RelsSession
       ids = Array(session_ids).compact
       return if ids.empty?
 
-      removed = @redis.then do |r|
-        r.pipelined do |pipeline|
-          ids.map { |session_id| pipeline.srem(key, session_id) }
-        end
-      end
-
-      total_removed = Array(removed).compact.map(&:to_i).sum
-      RelsSession.stats.decrement_total_sessions(total_removed)
-      total_removed
+      remove(ids)
     end
 
     def list

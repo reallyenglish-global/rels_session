@@ -63,9 +63,23 @@ RSpec.describe RelsSession::UserSessions do
       session_ids.each { |id| instance.add(id.dup) }
     end
 
-    it "removes multiple sessions with a single pipelined call" do
-      instance.remove_all(session_ids)
-      expect(instance.list).to be_empty
+    it "removes members in one command and counts only actual removals" do
+      instance.add("keep")
+      ids = session_ids + [session_ids.first, "missing"]
+      key = "#{RelsSession.namespace}:user_sessions:#{user.uuid}"
+
+      RelsSession.redis.with do |redis|
+        expect(redis).to receive(:srem).with(key, ids).once.and_call_original
+        expect(instance.remove_all(ids + [nil])).to eq(2)
+      end
+
+      expect(instance.list).to eq(["keep"])
+      expect(RelsSession.stats.totals[:total_sessions]).to eq(1)
+    end
+
+    it "ignores empty batches" do
+      expect(instance.remove_all([nil])).to be_nil
+      expect(instance.list).to match_array(session_ids)
     end
   end
 
