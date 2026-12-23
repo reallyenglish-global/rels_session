@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "concurrent_writes"
+
 module RelsSession
   # Drop in session store for Reallyenglish rails apps.
   class SessionStore < ActionDispatch::Session::AbstractSecureStore
@@ -26,6 +28,7 @@ module RelsSession
       # private, public, both
       @sid_type = options.fetch(:sid_type, :both).to_sym
 
+      extend ConcurrentWrites if options.delete(:concurrent_writes)
       @redis = redis
 
       @ttl = options.fetch(:expires_after)
