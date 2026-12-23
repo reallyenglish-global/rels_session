@@ -52,6 +52,30 @@ RSpec.describe RedisPool do
   end
 
   describe "circuit breaker" do
+    def exhaust_retries
+      expect { redis_pool.with { raise RedisClient::CannotConnectError } }
+        .to raise_error(RedisClient::CannotConnectError)
+    end
+
+    it "breaks the failure streak after a successful command" do
+      allow(redis_pool).to receive(:sleep)
+      exhaust_retries
+      expect(redis_pool.ping).to eq("PONG")
+      exhaust_retries
+      expect(redis_pool.ping).to eq("PONG")
+    end
+
+    it "starts a fresh streak after a successful cooldown probe" do
+      allow(redis_pool).to receive(:sleep)
+      allow(redis_pool).to receive(:monotonic_now).and_return(10.0)
+      2.times { exhaust_retries }
+      expect { redis_pool.ping }.to raise_error(RuntimeError, /circuit open/)
+      allow(redis_pool).to receive(:monotonic_now).and_return(10.0 + described_class::BACKOFF_MAX)
+      expect(redis_pool.ping).to eq("PONG")
+      exhaust_retries
+      expect(redis_pool.ping).to eq("PONG")
+    end
+
     it "stays open and rejects calls within the backoff window" do
       allow_any_instance_of(Redis).to receive(:set).and_raise(RedisClient::CannotConnectError,
                                                               "Simulated total failure")

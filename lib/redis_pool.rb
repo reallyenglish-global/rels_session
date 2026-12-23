@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
+# Redis connection pool with bounded retries and a short circuit breaker.
 class RedisPool
+  FAILURE_THRESHOLD = 2
   MAX_RETRIES = 3
   BACKOFF_BASE = 0.5 # seconds
   BACKOFF_MAX = 5 # seconds
@@ -9,6 +11,7 @@ class RedisPool
     @pool = ConnectionPool.new(**pool_options) do
       ::Redis.new(redis_options)
     end
+    @state_lock = Mutex.new
     @failure_count = 0
     @last_failure_at = nil
   end
@@ -16,28 +19,30 @@ class RedisPool
   def with
     raise circuit_open_error if circuit_open?
 
-    retries = 0
-
-    @pool.with do |redis|
-      yield(redis)
-    rescue RedisClient::FailoverError, RedisClient::CannotConnectError => e
-        retries += 1
-        if retries <= MAX_RETRIES
-          warn "[RedisPool] Redis connection lost: #{e.class} #{e.message}. Reconnecting (attempt #{retries})..."
-          sleep jitter_backoff(retries)
-          reconnect(redis)
-          retry
-        else
-          record_failure
-          raise e
-        end
-    end
-  rescue RedisClient::FailoverError, RedisClient::CannotConnectError => e
+    result = @pool.with { |redis| retry_connection(redis) { yield redis } }
+    @state_lock.synchronize { @failure_count = 0 }
+    result
+  rescue RedisClient::FailoverError, RedisClient::CannotConnectError
     record_failure
-    raise e
+    raise
   end
 
   private
+
+  def retry_connection(redis)
+    retries = 0
+    begin
+      yield
+    rescue RedisClient::FailoverError, RedisClient::CannotConnectError => e
+      raise if retries >= MAX_RETRIES
+
+      retries += 1
+      warn "[RedisPool] Redis connection lost: #{e.class} #{e.message}. Reconnecting (attempt #{retries})..."
+      sleep jitter_backoff(retries)
+      reconnect(redis)
+      retry
+    end
+  end
 
   def reconnect(redis)
     redis.close # Properly close the broken connection
@@ -50,15 +55,20 @@ class RedisPool
   end
 
   def record_failure
-    @failure_count += 1
-    @last_failure_at = Time.now
+    @state_lock.synchronize do
+      @failure_count += 1
+      @last_failure_at = monotonic_now
+    end
   end
 
   def circuit_open?
-    return false unless @failure_count >= MAX_RETRIES
-    return false unless @last_failure_at
+    @state_lock.synchronize do
+      @failure_count >= FAILURE_THRESHOLD && (monotonic_now - @last_failure_at) < BACKOFF_MAX
+    end
+  end
 
-    (Time.now - @last_failure_at) < BACKOFF_MAX
+  def monotonic_now
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
   def circuit_open_error

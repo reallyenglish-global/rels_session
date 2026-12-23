@@ -33,9 +33,9 @@ module RelsSession
     private
 
     def commit_changes(keys, before, proposed)
-      @redis.with do |redis|
-        5.times do
-          committed = redis.watch(*keys) do
+      committed = @redis.with do |redis|
+        5.times.any? do
+          redis.watch(*keys) do
             raw = redis.mget(*keys).compact.first
             raise StaleSession unless raw
 
@@ -45,10 +45,9 @@ module RelsSession
               keys.each { |key| transaction.set(key, payload, ex: @ttl) }
             end
           end
-          return true if committed
         end
       end
-      raise Error, "Concurrent session update failed"
+      raise Error, "Concurrent session update failed" unless committed
     end
 
     def reconcile(before, proposed, current)
