@@ -1,7 +1,19 @@
 # frozen_string_literal: true
 
 module RelsSession
+  # Approximate session count, periodically reconciled with live payloads.
   class Stats
+    # An expired payload may have been excluded by reconciliation before
+    # its user index entry is removed. Never carry that debt into new logins.
+    DECREMENT = <<~LUA
+      local count = redis.call('DECRBY', KEYS[1], ARGV[1])
+      if count < 0 then
+        redis.call('SET', KEYS[1], 0)
+        return 0
+      end
+      return count
+    LUA
+
     def initialize(redis: RelsSession.redis, namespace: RelsSession.namespace)
       @redis = redis
       @namespace = namespace
@@ -25,7 +37,7 @@ module RelsSession
 
       @redis.then do |r|
         r.multi do |m|
-          m.decrby(total_sessions_key, delta)
+          m.eval(DECREMENT, keys: [total_sessions_key], argv: [delta])
           m.set(last_updated_key, Time.now.to_i)
         end
       end
