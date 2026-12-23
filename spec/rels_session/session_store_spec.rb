@@ -168,6 +168,21 @@ RSpec.describe RelsSession::SessionStore do
   end
 
   describe "#find_sessions" do
+    it "preserves preference, fallback, misses and duplicate positions" do
+      store = described_class.new(nil)
+      preferred, fallback, missing = Array.new(3) { Rack::Session::SessionId.new(SecureRandom.hex) }
+      redis = RelsSession.redis
+      namespace = RelsSession.namespace
+      redis.set("#{namespace}:#{preferred.private_id}", '{"source":"private"}')
+      redis.set("#{namespace}:#{preferred.public_id}", '{"source":"public"}')
+      redis.set("#{namespace}:#{fallback.public_id}", '{"source":"fallback"}')
+
+      result = store.find_sessions(nil, [preferred, missing, fallback, preferred])
+
+      expect(result).to eq([{ "source" => "private" }, {}, { "source" => "fallback" }, { "source" => "private" }])
+      expect(result.first).not_to equal(result.last)
+    end
+
     it "uses a single mget call for all session ids" do
       store = described_class.new(nil, {})
       redis = instance_double("Redis")
