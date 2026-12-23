@@ -20,6 +20,20 @@ RSpec.describe RelsSession::SessionStore, "concurrent writes" do
     rex.find_session(ActionDispatch::Request.new({}), sid).last
   end
 
+  it "resets the pool failure streak on a successful transactional write" do
+    seed(user)
+    data = rex.find_session(first, sid).last
+    pool = RelsSession.redis
+    allow(pool).to receive(:sleep)
+    failure = lambda do
+      expect { pool.with { raise RedisClient::CannotConnectError } }.to raise_error(RedisClient::CannotConnectError)
+    end
+    failure.call
+    expect(rex.write_session(first, sid, data, {})).to eq(sid)
+    failure.call
+    expect(pool.ping).to eq("PONG")
+  end
+
   it "keeps a first REX binding when an earlier Turtle sign-on commits last" do
     seed(user.merge("course_uuid" => "a"))
     delayed = turtle.find_session(first, sid).last
